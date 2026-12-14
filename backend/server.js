@@ -1,7 +1,7 @@
 import 'dotenv/config'
 import cors from 'cors'
 import express from 'express'
-import mysql from 'mysql2/promise'
+import pool from './database.js'
 
 const app = express()
 const port = Number(process.env.PORT || 3001)
@@ -10,17 +10,6 @@ const allowedOrigins = (process.env.CORS_ORIGIN || '')
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean)
-
-const pool = mysql.createPool({
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: Number(process.env.DB_PORT || 3306),
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'ropa',
-  waitForConnections: true,
-  connectionLimit: 10,
-  charset: 'utf8mb4',
-})
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -289,73 +278,44 @@ app.use((error, _request, response, _next) => {
   const status = error instanceof HttpError ? error.status : 500
   const message = error instanceof HttpError
     ? error.message
-    : 'Error del servidor. Revisa la conexión con MySQL y las tablas.'
+    : 'Error del servidor. Revisa la conexión con la base de datos y las tablas.'
   response.status(status).json({ error: message })
 })
 
 async function startServer() {
-  const [addressColumns] = await pool.query(
-    `SELECT COLUMN_NAME
-     FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'fabricante' AND COLUMN_NAME = 'direccion'`,
-    [process.env.DB_NAME || 'ropa'],
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS fabricante (
+      id_fabricante SERIAL PRIMARY KEY,
+      nombre_fabricante VARCHAR(100),
+      telefono VARCHAR(20),
+      direccion VARCHAR(255)
+    )
+  `)
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS producto (
+      id_producto SERIAL PRIMARY KEY,
+      nombre_producto VARCHAR(100),
+      color VARCHAR(30),
+      talla VARCHAR(20),
+      precio NUMERIC(10, 2),
+      imagen_archivo TEXT,
+      id_fabricante INT REFERENCES fabricante(id_fabricante),
+      genero VARCHAR(10) NOT NULL DEFAULT 'mujeres',
+      categoria VARCHAR(30) NOT NULL DEFAULT ''
+    )
+  `)
+  await pool.execute(
+    'ALTER TABLE fabricante ADD COLUMN IF NOT EXISTS direccion VARCHAR(255)',
   )
-
-  if (addressColumns.length === 0) {
-    await pool.execute(
-      'ALTER TABLE fabricante ADD COLUMN direccion VARCHAR(255) NULL',
-    )
-  }
-
-  const [imageColumns] = await pool.query(
-    `SELECT COLUMN_NAME, DATA_TYPE
-     FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'producto'
-       AND COLUMN_NAME IN ('imagen_url', 'imagen_archivo')`,
-    [process.env.DB_NAME || 'ropa'],
+  await pool.execute(
+    'ALTER TABLE producto ADD COLUMN IF NOT EXISTS imagen_archivo TEXT',
   )
-  const imageDataColumn = imageColumns.find((column) => column.COLUMN_NAME === 'imagen_archivo')
-  const legacyImageColumn = imageColumns.find((column) => column.COLUMN_NAME === 'imagen_url')
-
-  if (!imageDataColumn && legacyImageColumn) {
-    await pool.execute(
-      'ALTER TABLE producto CHANGE COLUMN imagen_url imagen_archivo LONGTEXT NULL',
-    )
-  } else if (!imageDataColumn) {
-    await pool.execute(
-      'ALTER TABLE producto ADD COLUMN imagen_archivo LONGTEXT NULL',
-    )
-  } else if (imageDataColumn.DATA_TYPE !== 'longtext') {
-    await pool.execute(
-      'ALTER TABLE producto MODIFY COLUMN imagen_archivo LONGTEXT NULL',
-    )
-  }
-
-  const [genderColumns] = await pool.query(
-    `SELECT COLUMN_NAME
-     FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'producto' AND COLUMN_NAME = 'genero'`,
-    [process.env.DB_NAME || 'ropa'],
+  await pool.execute(
+    "ALTER TABLE producto ADD COLUMN IF NOT EXISTS genero VARCHAR(10) NOT NULL DEFAULT 'mujeres'",
   )
-
-  if (genderColumns.length === 0) {
-    await pool.execute(
-      "ALTER TABLE producto ADD COLUMN genero VARCHAR(10) NOT NULL DEFAULT 'mujeres'",
-    )
-  }
-
-  const [categoryColumns] = await pool.query(
-    `SELECT COLUMN_NAME
-     FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'producto' AND COLUMN_NAME = 'categoria'`,
-    [process.env.DB_NAME || 'ropa'],
+  await pool.execute(
+    "ALTER TABLE producto ADD COLUMN IF NOT EXISTS categoria VARCHAR(30) NOT NULL DEFAULT ''",
   )
-
-  if (categoryColumns.length === 0) {
-    await pool.execute(
-      "ALTER TABLE producto ADD COLUMN categoria VARCHAR(30) NOT NULL DEFAULT ''",
-    )
-  }
 
   app.listen(port, '0.0.0.0', () => {
     console.log(`API lista en el puerto ${port}`)
